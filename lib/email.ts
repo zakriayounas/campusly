@@ -9,6 +9,11 @@ type EmailMessage = {
 
 let transporter: Transporter | undefined;
 
+export function areEmailsEnabled() {
+  const environment = process.env.NODE_ENV?.trim().toLowerCase();
+  return ["prod", "production"].includes(environment ?? "");
+}
+
 function getTransporter(user: string, password: string) {
   if (!transporter) {
     transporter = nodemailer.createTransport({
@@ -27,6 +32,8 @@ function getErrorMessage(error: unknown) {
 }
 
 async function sendEmails(messages: EmailMessage[]) {
+  if (!areEmailsEnabled()) return false;
+
   const user = process.env.GMAIL_USER?.trim();
   const password = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
   if (!user || !password) {
@@ -46,6 +53,7 @@ async function sendEmails(messages: EmailMessage[]) {
   if (failures.length) {
     throw new Error(`Gmail SMTP delivery failed: ${failures.join("; ")}`);
   }
+  return true;
 }
 
 function emailShell(title: string, content: string) {
@@ -74,6 +82,8 @@ export async function sendNewBookingEmails(
   service: Service,
   fileLink: string | null,
 ) {
+  if (!areEmailsEnabled()) return false;
+
   const adminEmail = process.env.ADMIN_EMAIL;
   if (!adminEmail) throw new Error("ADMIN_EMAIL is not configured.");
 
@@ -98,7 +108,7 @@ export async function sendNewBookingEmails(
     detail("Stated budget", budget),
   ].join("");
 
-  await sendEmails([
+  return sendEmails([
     {
       to: adminEmail,
       subject: `New booking: ${booking.student_name} — ${service.title}`,
@@ -119,7 +129,7 @@ export async function sendNewBookingEmails(
 }
 
 export async function sendCompletedEmail(booking: Booking, serviceTitle: string) {
-  await sendEmails([
+  return sendEmails([
     {
       to: booking.student_email,
       subject: `Your ${serviceTitle} request is complete`,
@@ -132,7 +142,7 @@ export async function sendCompletedEmail(booking: Booking, serviceTitle: string)
 }
 
 export async function sendCancelledEmail(booking: Booking, serviceTitle: string) {
-  await sendEmails([
+  return sendEmails([
     {
       to: booking.student_email,
       subject: `Your ${serviceTitle} request was cancelled`,
@@ -145,10 +155,12 @@ export async function sendCancelledEmail(booking: Booking, serviceTitle: string)
 }
 
 export async function sendTeamMemberWelcomeEmail(teamMemberEmail: string) {
+  if (!areEmailsEnabled()) return false;
+
   const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, "");
   if (!appUrl) throw new Error("APP_URL is not configured.");
 
-  await sendEmails([
+  return sendEmails([
     {
       to: teamMemberEmail,
       subject: "Your Campusly Student Services Hub account is ready",
@@ -165,16 +177,18 @@ export async function sendRequestAssignedEmail(
   serviceTitle: string,
   teamMemberEmail: string,
 ) {
+  if (!areEmailsEnabled()) return false;
+
   const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, "");
   if (!appUrl) throw new Error("APP_URL is not configured.");
 
-  await sendEmails([
+  return sendEmails([
     {
       to: teamMemberEmail,
       subject: `Request assigned: ${serviceTitle}`,
       html: emailShell(
         "A request was assigned to you",
-        `<p style="line-height:1.7">A student service request has been assigned to you.</p><table style="width:100%;border-collapse:collapse">${detail("Request ID", escapeHtml(booking.id))}${detail("Service", escapeHtml(serviceTitle))}${detail("Student", escapeHtml(booking.student_name))}${detail("Student email", escapeHtml(booking.student_email))}${detail("Phone", escapeHtml(booking.student_phone))}</table>${booking.reference_link ? `<p><strong>Reference link:</strong> <a href="${escapeHtml(booking.reference_link)}" style="color:#4338ca">${escapeHtml(booking.reference_link)}</a></p>` : ""}<h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${escapeHtml(booking.project_details).replace(/\n/g, "<br>")}</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin`)}" style="color:#4338ca;font-weight:700">Open your assigned requests</a></p>`,
+        `<p style="line-height:1.7">A student service request has been assigned to you.</p><table style="width:100%;border-collapse:collapse">${detail("Request ID", escapeHtml(booking.id))}${detail("Service", escapeHtml(serviceTitle))}${detail("Student", escapeHtml(booking.student_name))}${detail("Student email", escapeHtml(booking.student_email))}${detail("Phone", escapeHtml(booking.student_phone))}</table>${booking.reference_link ? `<p><strong>Reference link:</strong> <a href="${escapeHtml(booking.reference_link)}" style="color:#4338ca">${escapeHtml(booking.reference_link)}</a></p>` : ""}<h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${escapeHtml(booking.project_details).replace(/\n/g, "<br>")}</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin/requests/${booking.id}`)}" style="color:#4338ca;font-weight:700">Open this request</a></p>`,
       ),
     },
   ]);

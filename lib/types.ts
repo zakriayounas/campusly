@@ -21,6 +21,7 @@ export type BookingStatus =
 export type Booking = {
   id: string;
   assigned_to?: string | null;
+  assignee?: Pick<Assignee, "email" | "role"> | null;
   service_id: string;
   student_name: string;
   student_email: string;
@@ -36,6 +37,13 @@ export type Booking = {
 };
 
 export type AdminRole = "admin" | "team_member";
+
+export type Assignee = {
+  id: string;
+  email: string;
+  role: AdminRole;
+  is_active: boolean;
+};
 
 export type TeamMember = {
   id: string;

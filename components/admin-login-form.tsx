@@ -7,11 +7,12 @@ import { signIn, type ActionState } from "@/app/actions";
 
 const initialState: ActionState = {};
 
-export function AdminLoginForm() {
+export function AdminLoginForm({ next }: { next?: string }) {
   const [state, action, pending] = useActionState(signIn, initialState);
   const [showPassword, setShowPassword] = useState(false);
   return (
     <form action={action} className="rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
+      {next && <input type="hidden" name="next" value={next} />}
       <span className="grid size-12 place-items-center rounded-2xl bg-indigo-100 text-indigo-700"><LockKeyhole size={23} /></span>
       <h1 className="mt-6 text-2xl font-extrabold tracking-tight text-slate-950">Welcome back</h1>
       <p className="mt-2 text-sm leading-6 text-slate-600">Sign in with your administrator or team member account to manage assigned requests.</p>

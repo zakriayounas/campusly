@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ArrowDownToLine,
   BookOpen,
-  ChevronDown,
   Code2,
   Copy,
   Eye,
@@ -42,8 +41,17 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { formatPriceRange } from "@/lib/services";
-import type { AdminRole, Booking, BookingStatus, Service, TeamMember } from "@/lib/types";
+import type { AdminRole, Assignee, Booking, BookingStatus, Service, TeamMember } from "@/lib/types";
 
 const filters: Array<{ value: "all" | BookingStatus; label: string }> = [
   { value: "all", label: "All requests" },
@@ -65,6 +73,8 @@ const requestDateFormatter = new Intl.DateTimeFormat("en-PK", {
   timeStyle: "short",
   timeZone: "Asia/Karachi",
 });
+
+const unassignedValue = "Unassigned";
 
 function formatRequestDate(date: string) {
   return requestDateFormatter.format(new Date(date));
@@ -143,9 +153,17 @@ function AdminServiceForm({
           <input type="number" min={values.min_price} value={values.max_price} onChange={(event) => update("max_price", Number(event.target.value))} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-indigo-400" required />
         </label>
         <label className="text-xs font-bold text-slate-700">Icon
-          <select value={values.icon_name} onChange={(event) => update("icon_name", event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-indigo-400">
-            <option value="sparkles">Sparkles</option><option value="code-2">Development</option><option value="book-open">Printing</option><option value="file-check-2">Document</option>
-          </select>
+          <Select value={values.icon_name} onValueChange={(value) => { if (value) update("icon_name", value); }}>
+            <SelectTrigger className="mt-1.5 h-11 w-full border-slate-200 bg-white px-3 text-sm font-normal">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="sparkles">Sparkles</SelectItem>
+              <SelectItem value="code-2">Development</SelectItem>
+              <SelectItem value="book-open">Printing</SelectItem>
+              <SelectItem value="file-check-2">Document</SelectItem>
+            </SelectContent>
+          </Select>
         </label>
         <label className="flex items-center gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
           <input type="checkbox" checked={values.requires_file_upload} onChange={(event) => update("requires_file_upload", event.target.checked)} className="size-4 accent-indigo-700" />
@@ -241,11 +259,13 @@ export function AdminDashboard({
   bookings,
   services,
   teamMembers,
+  assignees,
   role,
 }: {
   bookings: Booking[];
   services: Service[];
   teamMembers: TeamMember[];
+  assignees: Assignee[];
   role: AdminRole;
 }) {
   const [tab, setTab] = useState<"bookings" | "services" | "team">("bookings");
@@ -260,7 +280,7 @@ export function AdminDashboard({
 
   const visibleBookings = bookings.filter((booking) => {
     const matchesStatus = filter === "all" || booking.status === filter;
-    const searchText = `${booking.student_name} ${booking.student_email} ${booking.services?.title ?? ""}`.toLowerCase();
+    const searchText = `${booking.student_name} ${booking.student_email} ${booking.services?.title ?? ""} ${booking.assignee?.email ?? ""}`.toLowerCase();
     return matchesStatus && searchText.includes(search.toLowerCase());
   });
 
@@ -277,9 +297,9 @@ export function AdminDashboard({
     router.refresh();
   }
 
-  async function changeAssignment(booking: Booking, teamMemberId: string | null) {
+  async function changeAssignment(booking: Booking, assigneeId: string | null) {
     setBusyAssignment(booking.id);
-    const result = await assignBooking(booking.id, teamMemberId);
+    const result = await assignBooking(booking.id, assigneeId);
     setBusyAssignment("");
     if (result.error) {
       toast.error(result.error);
@@ -287,7 +307,12 @@ export function AdminDashboard({
     }
     if (result.warning) toast.warning(result.warning);
     else toast.success(result.success);
-    setSelected({ ...booking, assigned_to: teamMemberId });
+    const assignee = assignees.find((option) => option.id === assigneeId);
+    setSelected({
+      ...booking,
+      assigned_to: assigneeId,
+      assignee: assignee ? { email: assignee.email, role: assignee.role } : null,
+    });
     router.refresh();
   }
 
@@ -317,6 +342,14 @@ export function AdminDashboard({
   }
 
   const pendingCount = bookings.filter((booking) => booking.status === "pending").length;
+  const selectableAssignees = selected
+    ? assignees.filter((assignee) => assignee.is_active || assignee.id === selected.assigned_to)
+    : [];
+  const selectedAssignee = selected
+    ? selectableAssignees.find((assignee) => assignee.id === selected.assigned_to)
+    : undefined;
+  const adminAssignees = selectableAssignees.filter((assignee) => assignee.role === "admin");
+  const teamAssignees = selectableAssignees.filter((assignee) => assignee.role === "team_member");
 
   return (
     <main className="min-h-screen bg-[#f7f8fc]">
@@ -365,16 +398,40 @@ export function AdminDashboard({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2.5"><h2 className="font-bold text-slate-900">{booking.student_name}</h2><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${statusClass[booking.status]}`}>{booking.status.replace("_", " ")}</span></div>
                       <p className="mt-1 truncate text-sm text-slate-500">{booking.services?.title ?? "Student service"} · {booking.student_email}</p>
+                      <p className="mt-1 truncate text-xs text-slate-500">
+                        Assigned to:{" "}
+                        {booking.assignee ? (
+                          <span className="font-semibold text-slate-700">
+                            {booking.assignee.email} · {booking.assignee.role === "admin" ? "Admin" : "Team member"}
+                          </span>
+                        ) : (
+                          <span className="font-medium text-slate-400">{booking.assigned_to ? "Assignee unavailable" : "Unassigned"}</span>
+                        )}
+                      </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-5">
                       <div className="text-left sm:text-right"><p className="text-xs font-semibold text-slate-800">{booking.services?.currency ?? "PKR"} {Number(booking.student_budget).toLocaleString("en-PK")}</p><p className="mt-1 text-[11px] text-slate-400">{formatRequestDate(booking.created_at)}</p></div>
                       <button type="button" onClick={() => setSelected(booking)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-800"><Eye size={14} /> View</button>
                       <button type="button" onClick={() => void copyRequestId(booking.id)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-800" aria-label={`Copy request ID for ${booking.student_name}`} title="Copy request ID"><Copy size={14} /> Copy ID</button>
-                      <div className="relative">
-                        <select aria-label={`Update status for ${booking.student_name}`} value={booking.status} disabled={busyBooking === booking.id} onChange={(event) => void changeStatus(booking, event.target.value as BookingStatus)} className="h-9 appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-8 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-400 disabled:opacity-50">
-                          <option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
-                        </select>
-                        {busyBooking === booking.id ? <LoaderCircle size={13} className="absolute right-2 top-1/2 -translate-y-1/2 animate-spin text-slate-400" /> : <ChevronDown size={13} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" />}
+                      <div className="flex items-center gap-2">
+                        {busyBooking === booking.id && <LoaderCircle size={14} className="animate-spin text-slate-400" />}
+                        <Select
+                          value={booking.status}
+                          disabled={busyBooking === booking.id}
+                          onValueChange={(value) => {
+                            if (value) void changeStatus(booking, value as BookingStatus);
+                          }}
+                        >
+                          <SelectTrigger aria-label={`Update status for ${booking.student_name}`} className="h-9 w-36 border-slate-200 bg-white text-xs font-semibold text-slate-700">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent align="end">
+                            <SelectItem value="pending">Pending</SelectItem>
+                            <SelectItem value="in_progress">In progress</SelectItem>
+                            <SelectItem value="completed">Completed</SelectItem>
+                            <SelectItem value="cancelled">Cancelled</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   </article>
@@ -497,27 +554,74 @@ export function AdminDashboard({
               )}
               <div className={`grid gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 ${role === "admin" ? "sm:grid-cols-2" : ""}`}>
                 {role === "admin" && (
-                  <label className="block text-xs font-bold text-slate-600">Assign to team member
-                    <select
-                      value={selected.assigned_to ?? ""}
+                  <label className="block text-xs font-bold text-slate-600">Assign to
+                    <Select
+                      value={selected.assigned_to ?? unassignedValue}
                       disabled={busyAssignment === selected.id}
-                      onChange={(event) => void changeAssignment(selected, event.target.value || null)}
-                      className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60"
+                      onValueChange={(value) => void changeAssignment(selected, value === unassignedValue ? null : value)}
                     >
-                      <option value="">Unassigned</option>
-                      {teamMembers
-                        .filter((member) => member.is_active || member.id === selected.assigned_to)
-                        .map((member) => (
-                          <option key={member.id} value={member.id}>{member.email}{member.is_active ? "" : " (Inactive)"}</option>
-                        ))}
-                    </select>
+                      <SelectTrigger className="mt-2 h-11 w-full rounded-xl border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800">
+                        <SelectValue>
+                          {selected.assigned_to ? (
+                            <>
+                              <span className="min-w-0 flex-1 truncate">{selectedAssignee?.email ?? "Assignee unavailable"}</span>
+                              {selectedAssignee && (
+                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${selectedAssignee.role === "admin" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}>
+                                  {selectedAssignee.role === "admin" ? "Admin" : "Team member"}
+                                </span>
+                              )}
+                            </>
+                          ) : "Unassigned"}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent align="start" className="max-h-72">
+                        <SelectItem value={unassignedValue}>Unassigned</SelectItem>
+                        {adminAssignees.length > 0 && (
+                          <SelectGroup>
+                            <SelectLabel>Administrators</SelectLabel>
+                            {adminAssignees.map((assignee) => (
+                              <SelectItem key={assignee.id} value={assignee.id} className="min-h-10">
+                                <span className="min-w-0 flex-1 truncate">{assignee.email}</span>
+                                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">Admin</span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        )}
+                        {teamAssignees.length > 0 && (
+                          <SelectGroup>
+                            <SelectLabel>Team members</SelectLabel>
+                            {teamAssignees.map((assignee) => (
+                              <SelectItem key={assignee.id} value={assignee.id} className="min-h-10">
+                                <span className="min-w-0 flex-1 truncate">{assignee.email}</span>
+                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">Team member</span>
+                                {!assignee.is_active && <span className="text-[10px] font-semibold text-amber-700">Inactive</span>}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        )}
+                      </SelectContent>
+                    </Select>
                     {busyAssignment === selected.id && <span className="mt-1 block text-xs font-normal text-slate-500">Updating assignment…</span>}
                   </label>
                 )}
                 <label className="block text-xs font-bold text-slate-600">Update request status
-                  <select value={selected.status} disabled={busyBooking === selected.id} onChange={(event) => void changeStatus(selected, event.target.value as BookingStatus)} className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60">
-                    <option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
-                  </select>
+                  <Select
+                    value={selected.status}
+                    disabled={busyBooking === selected.id}
+                    onValueChange={(value) => {
+                      if (value) void changeStatus(selected, value as BookingStatus);
+                    }}
+                  >
+                    <SelectTrigger className="mt-2 h-11 w-full rounded-xl border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start">
+                      <SelectItem value="pending">Pending</SelectItem>
+                      <SelectItem value="in_progress">In progress</SelectItem>
+                      <SelectItem value="completed">Completed</SelectItem>
+                      <SelectItem value="cancelled">Cancelled</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </label>
               </div>
             </div>

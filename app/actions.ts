@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
+  areEmailsEnabled,
   sendCancelledEmail,
   sendCompletedEmail,
   sendNewBookingEmails,
@@ -73,6 +74,10 @@ export async function requireAdmin(): Promise<{ id: string; email: string; role:
 export async function signIn(_previous: ActionState, formData: FormData): Promise<ActionState> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
+  const requestedNext = String(formData.get("next") ?? "");
+  const redirectTo = /^\/admin\/requests\/[0-9a-f-]{36}$/i.test(requestedNext)
+    ? requestedNext
+    : "/admin";
   const supabase = await getSupabaseServer();
   if (!supabase) return { error: "Supabase is not configured yet." };
   if (!email || !password) return { error: "Enter your email and password." };
@@ -88,7 +93,7 @@ export async function signIn(_previous: ActionState, formData: FormData): Promis
     await supabase.auth.signOut();
     return { error: "This account is not authorized for the admin dashboard." };
   }
-  redirect("/admin");
+  redirect(redirectTo);
 }
 
 export async function signOut() {
@@ -192,19 +197,21 @@ export async function createBooking(input: Omit<BookingRequest, "service_id"> & 
   if (error) return { error: `Could not save your request: ${error.message}` };
 
   let emailWarning: string | undefined;
-  try {
-    let signedLink: string | null = null;
-    if (filePath) {
-      const { data: signedFile, error: signedError } = await supabase.storage
-        .from("service-uploads")
-        .createSignedUrl(filePath, 60 * 60 * 24 * 7);
-      if (signedError) throw new Error(signedError.message);
-      signedLink = signedFile.signedUrl;
+  if (areEmailsEnabled()) {
+    try {
+      let signedLink: string | null = null;
+      if (filePath) {
+        const { data: signedFile, error: signedError } = await supabase.storage
+          .from("service-uploads")
+          .createSignedUrl(filePath, 60 * 60 * 24 * 7);
+        if (signedError) throw new Error(signedError.message);
+        signedLink = signedFile.signedUrl;
+      }
+      await sendNewBookingEmails(data as Booking, service, signedLink);
+    } catch (error) {
+      emailWarning = error instanceof Error ? error.message : "Email delivery failed.";
+      console.error("Booking email notification failed:", emailWarning);
     }
-    await sendNewBookingEmails(data as Booking, service, signedLink);
-  } catch (error) {
-    emailWarning = error instanceof Error ? error.message : "Email delivery failed.";
-    console.error("Booking email notification failed:", emailWarning);
   }
 
   revalidatePath("/admin");
@@ -297,8 +304,8 @@ export async function updateBookingStatus(
   let success = "Booking status updated.";
   if (status === "completed") {
     try {
-      await sendCompletedEmail(booking as Booking, booking.services?.title ?? "student service");
-      success = "Booking completed and the student has been emailed.";
+      const emailSent = await sendCompletedEmail(booking as Booking, booking.services?.title ?? "student service");
+      success = emailSent ? "Booking completed and the student has been emailed." : "Booking completed.";
     } catch (emailError) {
       const message = emailError instanceof Error ? emailError.message : "Email delivery failed.";
       console.error("Completion email notification failed:", message);
@@ -306,8 +313,8 @@ export async function updateBookingStatus(
     }
   } else if (status === "cancelled") {
     try {
-      await sendCancelledEmail(booking as Booking, booking.services?.title ?? "student service");
-      success = "Booking cancelled and the student has been emailed.";
+      const emailSent = await sendCancelledEmail(booking as Booking, booking.services?.title ?? "student service");
+      success = emailSent ? "Booking cancelled and the student has been emailed." : "Booking cancelled.";
     } catch (emailError) {
       const message = emailError instanceof Error ? emailError.message : "Email delivery failed.";
       console.error("Cancellation email notification failed:", message);
@@ -362,8 +369,10 @@ export async function createTeamMember(emailInput: string, password: string): Pr
 
   revalidatePath("/admin");
   try {
-    await sendTeamMemberWelcomeEmail(email);
-    return { success: "Team member added and welcome email sent." };
+    const emailSent = await sendTeamMemberWelcomeEmail(email);
+    return {
+      success: emailSent ? "Team member added and welcome email sent." : "Team member added.",
+    };
   } catch (emailError) {
     const message = emailError instanceof Error ? emailError.message : "Email delivery failed.";
     console.error("Team member welcome email failed:", message);
@@ -457,13 +466,13 @@ export async function updateTeamMember(
 
 export async function assignBooking(
   bookingId: string,
-  teamMemberId: string | null,
+  assigneeId: string | null,
 ): Promise<ActionState> {
   const admin = await requireAdministrator();
   if (!admin) return { error: "Only an administrator can assign requests." };
   if (!/^[0-9a-f-]{36}$/i.test(bookingId)) return { error: "Invalid booking." };
-  if (teamMemberId !== null && !/^[0-9a-f-]{36}$/i.test(teamMemberId)) {
-    return { error: "Invalid team member." };
+  if (assigneeId !== null && !/^[0-9a-f-]{36}$/i.test(assigneeId)) {
+    return { error: "Invalid assignee." };
   }
 
   const supabase = getSupabaseAdmin();
@@ -475,39 +484,41 @@ export async function assignBooking(
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError || !booking) return { error: "Booking not found." };
-  if (booking.assigned_to === teamMemberId) {
-    return { success: "This request is already assigned to that team member." };
+  if (booking.assigned_to === assigneeId) {
+    return { success: "This request is already assigned to that assignee." };
   }
 
-  let teamMember: { email: string } | null = null;
-  if (teamMemberId) {
+  let assignee: { email: string; role: string } | null = null;
+  if (assigneeId) {
     const { data, error } = await supabase
       .from("users")
-      .select("email")
-      .eq("id", teamMemberId)
-      .eq("role", "team_member")
+      .select("email,role")
+      .eq("id", assigneeId)
+      .in("role", ["admin", "team_member"])
       .eq("is_active", true)
       .maybeSingle();
-    if (error || !data) return { error: "That team member is not available." };
-    teamMember = data;
+    if (error || !data) return { error: "That assignee is not available." };
+    assignee = data;
   }
 
   const { error: updateError } = await supabase
     .from("bookings")
-    .update({ assigned_to: teamMemberId })
+    .update({ assigned_to: assigneeId })
     .eq("id", bookingId);
   if (updateError) return { error: `Could not assign request: ${updateError.message}` };
 
   revalidatePath("/admin");
-  if (!teamMember) return { success: "Request unassigned." };
+  if (!assignee) return { success: "Request unassigned." };
 
   try {
-    await sendRequestAssignedEmail(
+    const emailSent = await sendRequestAssignedEmail(
       booking,
       booking.services?.[0]?.title ?? "student service",
-      teamMember.email,
+      assignee.email,
     );
-    return { success: "Request assigned and team member notified." };
+    return {
+      success: emailSent ? "Request assigned and assignee notified." : "Request assigned.",
+    };
   } catch (emailError) {
     const message = emailError instanceof Error ? emailError.message : "Email delivery failed.";
     console.error("Team member assignment email failed:", message);

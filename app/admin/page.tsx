@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { AdminDashboard } from "@/components/admin-dashboard";
 import { requireAdmin } from "@/app/actions";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
-import type { Booking, Service, TeamMember } from "@/lib/types";
+import type { Assignee, Booking, Service, TeamMember } from "@/lib/types";
 
 export default function AdminPage() {
   return (
@@ -34,21 +34,40 @@ async function AdminContent() {
   if (bookingResult.error) throw new Error(`Could not load bookings: ${bookingResult.error.message}`);
   let services: Service[] = [];
   let teamMembers: TeamMember[] = [];
+  let assignees: Assignee[] = [];
   if (actor.role === "admin") {
-    const [serviceResult, memberResult] = await Promise.all([
+    const [serviceResult, assigneeResult] = await Promise.all([
       supabase.from("services").select("*").order("created_at", { ascending: true }),
-      supabase.from("users").select("id,email,is_active,created_at").eq("role", "team_member").order("created_at", { ascending: true }),
+      supabase.from("users").select("id,email,role,is_active,created_at").in("role", ["admin", "team_member"]).order("created_at", { ascending: true }),
     ]);
     if (serviceResult.error) throw new Error(`Could not load services: ${serviceResult.error.message}`);
-    if (memberResult.error) throw new Error(`Could not load team members: ${memberResult.error.message}`);
+    if (assigneeResult.error) throw new Error(`Could not load assignees: ${assigneeResult.error.message}`);
     services = (serviceResult.data ?? []) as Service[];
-    teamMembers = (memberResult.data ?? []) as TeamMember[];
+    const users = (assigneeResult.data ?? []) as (Assignee & { created_at: string })[];
+    assignees = users;
+    teamMembers = users
+      .filter((user) => user.role === "team_member")
+      .map(({ id, email, is_active, created_at }) => ({ id, email, is_active, created_at }));
   }
+  const assigneesById = new Map(assignees.map((assignee) => [assignee.id, assignee]));
+  const bookings = (bookingResult.data ?? []).map((booking) => {
+    const assignee = booking.assigned_to
+      ? assigneesById.get(booking.assigned_to)
+        ?? (booking.assigned_to === actor.id
+          ? { id: actor.id, email: actor.email, role: actor.role, is_active: true }
+          : undefined)
+      : undefined;
+    return {
+      ...booking,
+      assignee: assignee ? { email: assignee.email, role: assignee.role } : null,
+    };
+  });
   return (
     <AdminDashboard
-      bookings={(bookingResult.data ?? []) as Booking[]}
+      bookings={bookings as Booking[]}
       services={services}
       teamMembers={teamMembers}
+      assignees={assignees}
       role={actor.role}
     />
   );
