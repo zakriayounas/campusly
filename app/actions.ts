@@ -7,6 +7,7 @@ import {
   sendCompletedEmail,
   sendNewBookingEmails,
   sendRequestAssignedEmail,
+  sendTeamMemberWelcomeEmail,
 } from "@/lib/email";
 import { getServiceBySlug } from "@/lib/services";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
@@ -360,7 +361,17 @@ export async function createTeamMember(emailInput: string, password: string): Pr
   }
 
   revalidatePath("/admin");
-  return { success: "Team member added. Share the login credentials securely." };
+  try {
+    await sendTeamMemberWelcomeEmail(email);
+    return { success: "Team member added and welcome email sent." };
+  } catch (emailError) {
+    const message = emailError instanceof Error ? emailError.message : "Email delivery failed.";
+    console.error("Team member welcome email failed:", message);
+    return {
+      success: "Team member added.",
+      warning: `The account was created, but the welcome email could not be sent: ${message}`,
+    };
+  }
 }
 
 export async function updateTeamMember(

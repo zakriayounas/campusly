@@ -34,7 +34,7 @@ async function sendEmails(messages: EmailMessage[]) {
   }
 
   const mailer = getTransporter(user, password);
-  const from = `Student Services Hub <${user}>`;
+  const from = `Campusly Student Services Hub <${user}>`;
   const results = await Promise.allSettled(
     messages.map((message) => mailer.sendMail({ from, ...message })),
   );
@@ -49,7 +49,7 @@ async function sendEmails(messages: EmailMessage[]) {
 }
 
 function emailShell(title: string, content: string) {
-  return `<!doctype html><html><body style="margin:0;background:#f4f6fb;padding:32px 16px;font-family:Arial,sans-serif;color:#172033"><div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e8ebf2;border-radius:20px;overflow:hidden"><div style="padding:28px 32px;background:#312e81;color:white"><div style="font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8">Campusly Student Services</div><h1 style="font-size:24px;margin:14px 0 0">${title}</h1></div><div style="padding:32px">${content}<p style="font-size:14px;line-height:1.6;color:#667085;margin:28px 0 0">Questions? Reply to this email and our student services team will be happy to help.</p></div></div></body></html>`;
+  return `<!doctype html><html><body style="margin:0;background:#f4f6fb;padding:32px 16px;font-family:Arial,sans-serif;color:#172033"><div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e8ebf2;border-radius:20px;overflow:hidden"><div style="padding:28px 32px;background:#312e81;color:white"><div style="font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8">Campusly Student Services Hub</div><h1 style="font-size:24px;margin:14px 0 0">${title}</h1></div><div style="padding:32px">${content}<p style="font-size:14px;line-height:1.6;color:#667085;margin:28px 0 0">Questions? Reply to this email and our student services team will be happy to help.</p></div></div></body></html>`;
 }
 
 function detail(label: string, value: string) {
@@ -139,6 +139,22 @@ export async function sendCancelledEmail(booking: Booking, serviceTitle: string)
       html: emailShell(
         "Your request was cancelled",
         `<p style="line-height:1.7">Hi ${escapeHtml(booking.student_name)}, your <strong>${escapeHtml(serviceTitle)}</strong> request has been cancelled.</p><p style="line-height:1.7">If you have questions or believe this was a mistake, reply to this email and our team will be happy to help.</p>`,
+      ),
+    },
+  ]);
+}
+
+export async function sendTeamMemberWelcomeEmail(teamMemberEmail: string) {
+  const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, "");
+  if (!appUrl) throw new Error("APP_URL is not configured.");
+
+  await sendEmails([
+    {
+      to: teamMemberEmail,
+      subject: "Your Campusly Student Services Hub account is ready",
+      html: emailShell(
+        "Welcome to the team",
+        `<p style="line-height:1.7">Your team account is ready. Sign in with the email address this message was sent to and the password provided separately by your administrator.</p><p style="line-height:1.7">For security, your password is not included in this email. Your account can view and manage requests assigned to you.</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin/login`)}" style="color:#4338ca;font-weight:700">Sign in to Campusly Student Services Hub</a></p>`,
       ),
     },
   ]);

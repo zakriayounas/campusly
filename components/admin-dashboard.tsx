@@ -192,7 +192,8 @@ function TeamMemberForm({
       toast.error(result.error);
       return;
     }
-    toast.success(result.success);
+    if (result.warning) toast.warning(result.warning);
+    else toast.success(result.success);
     onSaved();
   }
 
