@@ -1,0 +1,142 @@
+import { Resend } from "resend";
+import type { Booking, Service } from "@/lib/types";
+
+function getResend() {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) throw new Error("RESEND_API_KEY is not configured.");
+  return new Resend(apiKey);
+}
+
+function emailShell(title: string, content: string) {
+  return `<!doctype html><html><body style="margin:0;background:#f4f6fb;padding:32px 16px;font-family:Arial,sans-serif;color:#172033"><div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e8ebf2;border-radius:20px;overflow:hidden"><div style="padding:28px 32px;background:#312e81;color:white"><div style="font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.8">Campusly Student Services</div><h1 style="font-size:24px;margin:14px 0 0">${title}</h1></div><div style="padding:32px">${content}<p style="font-size:14px;line-height:1.6;color:#667085;margin:28px 0 0">Questions? Reply to this email and our student services team will be happy to help.</p></div></div></body></html>`;
+}
+
+function detail(label: string, value: string) {
+  return `<tr><td style="padding:10px 0;color:#667085;vertical-align:top">${label}</td><td style="padding:10px 0;color:#172033;font-weight:600">${value}</td></tr>`;
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character];
+  });
+}
+
+export async function sendNewBookingEmails(
+  booking: Booking,
+  service: Service,
+  fileLink: string | null,
+) {
+  const resend = getResend();
+  const from = process.env.RESEND_FROM_EMAIL;
+  const adminEmail = process.env.ADMIN_EMAIL;
+  if (!from) throw new Error("RESEND_FROM_EMAIL is not configured.");
+  if (!adminEmail) throw new Error("ADMIN_EMAIL is not configured.");
+
+  const name = escapeHtml(booking.student_name);
+  const email = escapeHtml(booking.student_email);
+  const phone = escapeHtml(booking.student_phone);
+  const university = escapeHtml(booking.university_or_department);
+  const details = escapeHtml(booking.project_details).replace(/\n/g, "<br>");
+  const budget = `${escapeHtml(service.currency)} ${Number(booking.student_budget).toLocaleString("en-PK")}`;
+  const serviceName = escapeHtml(service.title);
+  const attachment = fileLink
+    ? `<p><a href="${escapeHtml(fileLink)}" style="color:#4338ca">Open uploaded document</a></p>`
+    : "";
+  const rows = [
+    detail("Student", name),
+    detail("Email", email),
+    detail("Phone", phone),
+    detail("University / department", university),
+    detail("Stated budget", budget),
+  ].join("");
+
+  const adminHtml = emailShell(
+    "A new booking just arrived",
+    `<p style="line-height:1.6">A student submitted a request for <strong>${serviceName}</strong>.</p><table style="width:100%;border-collapse:collapse">${rows}</table><h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${details}</p>${attachment}`,
+  );
+  const studentHtml = emailShell(
+    "We have your request",
+    `<p style="line-height:1.7">Hi ${name}, thanks for booking <strong>${serviceName}</strong>. Your request is safely with our team, and we will reach out shortly to confirm the details.</p><table style="width:100%;border-collapse:collapse">${detail("Service", serviceName)}${detail("Your budget", budget)}${detail("University / department", university)}</table><p style="margin-top:24px"><strong>Your request:</strong><br>${details}</p>`,
+  );
+
+  const [adminResult, studentResult] = await Promise.all([
+    resend.emails.send({
+      from,
+      to: adminEmail,
+      subject: `New booking: ${booking.student_name} — ${service.title}`,
+      html: adminHtml,
+    }),
+    resend.emails.send({
+      from,
+      to: booking.student_email,
+      subject: `We received your ${service.title} request`,
+      html: studentHtml,
+    }),
+  ]);
+  if (adminResult.error) throw new Error(adminResult.error.message);
+  if (studentResult.error) throw new Error(studentResult.error.message);
+}
+
+export async function sendCompletedEmail(booking: Booking, serviceTitle: string) {
+  const resend = getResend();
+  const from = process.env.RESEND_FROM_EMAIL;
+  if (!from) throw new Error("RESEND_FROM_EMAIL is not configured.");
+
+  const result = await resend.emails.send({
+    from,
+    to: booking.student_email,
+    subject: `Your ${serviceTitle} request is complete`,
+    html: emailShell(
+      "Your service is complete",
+      `<p style="line-height:1.7">Hi ${escapeHtml(booking.student_name)}, your <strong>${escapeHtml(serviceTitle)}</strong> request is complete. Thank you for trusting us with your work!</p><p style="line-height:1.7">Please reply to this email if you have any questions or need help with next steps.</p>`,
+    ),
+  });
+  if (result.error) throw new Error(result.error.message);
+}
+
+export async function sendCancelledEmail(booking: Booking, serviceTitle: string) {
+  const resend = getResend();
+  const from = process.env.RESEND_FROM_EMAIL;
+  if (!from) throw new Error("RESEND_FROM_EMAIL is not configured.");
+
+  const result = await resend.emails.send({
+    from,
+    to: booking.student_email,
+    subject: `Your ${serviceTitle} request was cancelled`,
+    html: emailShell(
+      "Your request was cancelled",
+      `<p style="line-height:1.7">Hi ${escapeHtml(booking.student_name)}, your <strong>${escapeHtml(serviceTitle)}</strong> request has been cancelled.</p><p style="line-height:1.7">If you have questions or believe this was a mistake, reply to this email and our team will be happy to help.</p>`,
+    ),
+  });
+  if (result.error) throw new Error(result.error.message);
+}
+
+export async function sendRequestAssignedEmail(
+  booking: Pick<Booking, "id" | "student_name" | "student_email" | "student_phone" | "project_details">,
+  serviceTitle: string,
+  teamMemberEmail: string,
+) {
+  const resend = getResend();
+  const from = process.env.RESEND_FROM_EMAIL;
+  const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, "");
+  if (!from) throw new Error("RESEND_FROM_EMAIL is not configured.");
+  if (!appUrl) throw new Error("APP_URL is not configured.");
+
+  const result = await resend.emails.send({
+    from,
+    to: teamMemberEmail,
+    subject: `Request assigned: ${serviceTitle}`,
+    html: emailShell(
+      "A request was assigned to you",
+      `<p style="line-height:1.7">A student service request has been assigned to you.</p><table style="width:100%;border-collapse:collapse">${detail("Request ID", escapeHtml(booking.id))}${detail("Service", escapeHtml(serviceTitle))}${detail("Student", escapeHtml(booking.student_name))}${detail("Student email", escapeHtml(booking.student_email))}${detail("Phone", escapeHtml(booking.student_phone))}</table><h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${escapeHtml(booking.project_details).replace(/\n/g, "<br>")}</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin`)}" style="color:#4338ca;font-weight:700">Open your assigned requests</a></p>`,
+    ),
+  });
+  if (result.error) throw new Error(result.error.message);
+}
