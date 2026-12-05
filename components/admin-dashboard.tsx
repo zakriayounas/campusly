@@ -9,6 +9,8 @@ import {
   Code2,
   Copy,
   Eye,
+  EyeOff,
+  ExternalLink,
   FileText,
   GraduationCap,
   LayoutDashboard,
@@ -19,6 +21,7 @@ import {
   Settings2,
   Trash2,
   Users,
+  Pencil,
   X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -30,6 +33,7 @@ import {
   removeService,
   saveService,
   signOut,
+  updateTeamMember,
   updateBookingStatus,
 } from "@/app/actions";
 import {
@@ -64,6 +68,16 @@ const requestDateFormatter = new Intl.DateTimeFormat("en-PK", {
 
 function formatRequestDate(date: string) {
   return requestDateFormatter.format(new Date(date));
+}
+
+function isHttpLink(value: string | null) {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 const emptyService: Omit<Service, "id" | "created_at"> = {
@@ -152,44 +166,70 @@ function AdminServiceForm({
   );
 }
 
-function TeamMemberForm({ onAdded }: { onAdded: () => void }) {
-  const [email, setEmail] = useState("");
+function TeamMemberForm({
+  existing,
+  onCancel,
+  onSaved,
+}: {
+  existing: TeamMember | null;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [email, setEmail] = useState(existing?.email ?? "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [isActive, setIsActive] = useState(existing?.is_active ?? true);
   const [pending, setPending] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPending(true);
-    const result = await createTeamMember(email, password);
+    const result = existing
+      ? await updateTeamMember(existing.id, { email, password, is_active: isActive })
+      : await createTeamMember(email, password);
     setPending(false);
     if (result.error) {
       toast.error(result.error);
       return;
     }
     toast.success(result.success);
-    setEmail("");
-    setPassword("");
-    onAdded();
+    onSaved();
   }
 
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-5 sm:p-6">
-      <div>
-        <h3 className="font-bold text-slate-900">Add a team member</h3>
-        <p className="mt-1 text-sm text-slate-500">Create a login for someone who will manage assigned requests.</p>
+    <form onSubmit={submit}>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <DialogTitle className="text-xl font-extrabold text-slate-950">{existing ? "Edit team member" : "Add a team member"}</DialogTitle>
+          <DialogDescription className="mt-1 text-sm text-slate-500">{existing ? "Update this team member’s login and account status." : "Create a login for someone who will manage assigned requests."}</DialogDescription>
+        </div>
+        <button type="button" onClick={onCancel} className="grid size-9 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50" aria-label="Close team member form"><X size={17} /></button>
       </div>
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div className="mt-6 grid gap-4">
         <label className="block text-xs font-bold text-slate-700">Email address
           <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-indigo-400" required />
         </label>
-        <label className="block text-xs font-bold text-slate-700">Temporary password
-          <input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-1.5 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal outline-none focus:border-indigo-400" required />
-        </label>
+        <div>
+          <label htmlFor="team-member-password" className="block text-xs font-bold text-slate-700">{existing ? "New password (optional)" : "Password"}</label>
+          <span className="relative mt-1.5 block">
+            <input id="team-member-password" type={showPassword ? "text" : "password"} autoComplete="new-password" minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 pr-11 text-sm font-normal outline-none focus:border-indigo-400" required={!existing} />
+            <button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-slate-500 transition hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label={showPassword ? "Hide team member password" : "Show team member password"} aria-controls="team-member-password" aria-pressed={showPassword}>
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </span>
+        </div>
       </div>
-      <p className="mt-3 text-xs text-slate-500">Use at least 12 characters. Supabase Auth securely manages the password; it is not saved in the team profile.</p>
-      <div className="mt-5 flex justify-end">
+      <p className="mt-2 text-xs text-slate-500">{existing ? "Leave blank to keep the current password." : "Use at least 8 characters."} Passwords are securely managed by Supabase Auth.</p>
+      {existing && (
+        <label className="mt-5 flex items-center gap-2 text-sm font-medium text-slate-700">
+          <input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} className="size-4 accent-indigo-700" />
+          Active — can sign in and be assigned requests
+        </label>
+      )}
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className="h-10 rounded-lg px-4 text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
         <button disabled={pending} className="inline-flex h-10 items-center gap-2 rounded-lg bg-indigo-700 px-4 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-60">
-          {pending && <LoaderCircle size={15} className="animate-spin" />} Add team member
+          {pending && <LoaderCircle size={15} className="animate-spin" />} {existing ? "Save changes" : "Add team member"}
         </button>
       </div>
     </form>
@@ -210,6 +250,7 @@ export function AdminDashboard({
   const [tab, setTab] = useState<"bookings" | "services" | "team">("bookings");
   const [filter, setFilter] = useState<(typeof filters)[number]["value"]>("all");
   const [selected, setSelected] = useState<Booking | null>(null);
+  const [teamMemberEditor, setTeamMemberEditor] = useState<TeamMember | null | undefined>(undefined);
   const [search, setSearch] = useState("");
   const [serviceEditor, setServiceEditor] = useState<Service | null | undefined>(undefined);
   const [busyBooking, setBusyBooking] = useState("");
@@ -226,11 +267,13 @@ export function AdminDashboard({
     setBusyBooking(booking.id);
     const result = await updateBookingStatus(booking.id, status);
     setBusyBooking("");
-    if (result.error) toast.error(result.error);
-    else {
-      toast.success(result.success);
-      router.refresh();
+    if (result.error) {
+      toast.error(result.error);
+      return;
     }
+    toast.success(result.success);
+    setSelected((current) => current?.id === booking.id ? { ...current, status } : current);
+    router.refresh();
   }
 
   async function changeAssignment(booking: Booking, teamMemberId: string | null) {
@@ -301,6 +344,9 @@ export function AdminDashboard({
           {tab === "services" && serviceEditor === undefined && (
             <button onClick={() => setServiceEditor(null)} className="ml-auto inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-indigo-700 px-4 text-sm font-bold text-white hover:bg-indigo-800"><Plus size={17} /> Add a service</button>
           )}
+          {role === "admin" && tab === "team" && teamMemberEditor === undefined && (
+            <button onClick={() => setTeamMemberEditor(null)} className="ml-auto inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-indigo-700 px-4 text-sm font-bold text-white hover:bg-indigo-800"><Plus size={17} /> Add team member</button>
+          )}
         </div>
 
         {tab === "bookings" ? (
@@ -360,84 +406,135 @@ export function AdminDashboard({
             </div>
           </section>
         ) : role === "admin" ? (
-          <section className="mt-6 space-y-5">
-            <TeamMemberForm onAdded={() => router.refresh()} />
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="border-b border-slate-100 px-5 py-4">
-                <h2 className="font-bold text-slate-900">Team members</h2>
-                <p className="mt-1 text-sm text-slate-500">Team members can see and update only requests assigned to them.</p>
+          <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            {teamMembers.length ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[36rem] text-left">
+                  <thead className="border-b border-slate-100 bg-slate-50/70">
+                    <tr>
+                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500">Team member</th>
+                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500">Status</th>
+                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500">Assigned requests</th>
+                      <th className="px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {teamMembers.map((member) => {
+                      const assignedCount = bookings.filter((booking) => booking.assigned_to === member.id).length;
+                      return (
+                        <tr key={member.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-4 text-sm font-semibold text-slate-900">{member.email}</td>
+                          <td className="px-5 py-4">
+                            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${member.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+                              {member.is_active ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4 text-sm text-slate-600">{assignedCount}</td>
+                          <td className="px-5 py-4 text-right">
+                            <button type="button" onClick={() => setTeamMemberEditor(member)} className="grid size-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-800" aria-label={`Edit team member ${member.email}`} title="Edit team member"><Pencil size={15} /></button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              {teamMembers.length ? (
-                <div className="divide-y divide-slate-100">
-                  {teamMembers.map((member) => {
-                    const assignedCount = bookings.filter((booking) => booking.assigned_to === member.id).length;
-                    return (
-                      <div key={member.id} className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <p className="font-semibold text-slate-900">{member.email}</p>
-                          <p className="mt-1 text-xs text-slate-500">{member.is_active ? "Active" : "Inactive"} account</p>
-                        </div>
-                        <p className="text-sm text-slate-600">{assignedCount} assigned {assignedCount === 1 ? "request" : "requests"}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="p-8 text-center text-sm text-slate-500">No team members have been added yet.</p>
-              )}
-            </div>
+            ) : (
+              <p className="p-8 text-center text-sm text-slate-500">No team members have been added yet.</p>
+            )}
           </section>
         ) : null}
       </div>
 
       <Dialog open={selected !== null} onOpenChange={(open) => { if (!open) setSelected(null); }}>
         {selected && (
-          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-4xl sm:p-8" showCloseButton={false}>
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)_auto] sm:items-start">
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">Booking request</p>
-                <DialogTitle className="mt-2 text-2xl font-extrabold text-slate-950">{selected.student_name}</DialogTitle>
-                <DialogDescription className="mt-1 text-sm text-slate-500">{formatRequestDate(selected.created_at)}</DialogDescription>
-              </div>
-              <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-0 sm:max-w-4xl" showCloseButton={false}>
+            <header className="border-b border-slate-100 bg-slate-50/80 p-5 sm:p-7">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Request ID</p>
-                  <p className="truncate font-mono text-xs text-slate-700" title={selected.id}>{selected.id}</p>
+                  <p className="text-xs font-extrabold uppercase tracking-[.14em] text-indigo-700">Booking request</p>
+                  <DialogTitle className="mt-2 text-2xl font-extrabold tracking-tight text-slate-950">{selected.student_name}</DialogTitle>
+                  <DialogDescription className="mt-1 text-sm text-slate-500">{formatRequestDate(selected.created_at)}</DialogDescription>
                 </div>
-                <button type="button" onClick={() => void copyRequestId(selected.id)} className="grid size-8 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-200 hover:text-indigo-700" aria-label="Copy request ID" title="Copy request ID"><Copy size={14} /></button>
+                <div className="flex items-start gap-2 sm:max-w-[19rem]">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Request ID</p>
+                      <p className="truncate font-mono text-xs text-slate-700" title={selected.id}>{selected.id}</p>
+                    </div>
+                    <button type="button" onClick={() => void copyRequestId(selected.id)} className="grid size-8 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-indigo-200 hover:text-indigo-700" aria-label="Copy request ID" title="Copy request ID"><Copy size={14} /></button>
+                  </div>
+                  <button type="button" onClick={() => setSelected(null)} className="grid size-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100" aria-label="Close details"><X size={17} /></button>
+                </div>
               </div>
-              <button type="button" onClick={() => setSelected(null)} className="col-start-2 row-start-1 grid size-9 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50 sm:col-start-3 sm:row-start-1" aria-label="Close details"><X size={17} /></button>
+            </header>
+            <div className="space-y-6 p-5 sm:p-7">
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4">
+                <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Service</p><p className="mt-1 truncate font-bold text-slate-900">{selected.services?.title ?? "Student service"}</p></div>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize ${statusClass[selected.status]}`}>{selected.status.replace("_", " ")}</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="min-w-0 rounded-xl border border-slate-200 p-3.5"><p className="text-xs font-bold text-slate-500">Email</p><a className="mt-1.5 block break-all text-sm font-semibold text-indigo-700 hover:underline" href={`mailto:${selected.student_email}`}>{selected.student_email}</a></div>
+                <div className="min-w-0 rounded-xl border border-slate-200 p-3.5"><p className="text-xs font-bold text-slate-500">Phone / WhatsApp</p><a className="mt-1.5 block break-all text-sm font-semibold text-indigo-700 hover:underline" href={`tel:${selected.student_phone}`}>{selected.student_phone}</a></div>
+                <div className="min-w-0 rounded-xl border border-slate-200 p-3.5"><p className="text-xs font-bold text-slate-500">University / department</p><p className="mt-1.5 break-words text-sm font-semibold text-slate-800">{selected.university_or_department}</p></div>
+                <div className="min-w-0 rounded-xl border border-slate-200 p-3.5"><p className="text-xs font-bold text-slate-500">Student budget</p><p className="mt-1.5 text-sm font-semibold text-slate-800">{selected.services?.currency ?? "PKR"} {Number(selected.student_budget).toLocaleString("en-PK")}</p><p className="mt-1 text-xs text-slate-500">Typical: {selected.services ? formatPriceRange(selected.services) : "Contact student"}</p></div>
+              </div>
+              <section>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Request details</h3>
+                <p className="mt-2 whitespace-pre-wrap rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-6 text-slate-700">{selected.project_details}</p>
+              </section>
+              {(isHttpLink(selected.reference_link) || selected.file_url) && (
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  {isHttpLink(selected.reference_link) && (
+                    <a href={selected.reference_link!} target="_blank" rel="noopener noreferrer" className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                      <ExternalLink size={17} className="shrink-0 text-indigo-700" />
+                      <span className="min-w-0"><span className="block text-sm font-bold text-slate-800">Open reference link</span><span className="mt-0.5 block truncate text-xs text-slate-500">{selected.reference_link}</span></span>
+                    </a>
+                  )}
+                  {selected.file_url && <button type="button" onClick={() => void openFile(selected)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 text-sm font-bold text-indigo-800 transition hover:bg-indigo-100"><ArrowDownToLine size={17} /> View / download uploaded file</button>}
+                </div>
+              )}
+              <div className={`grid gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 ${role === "admin" ? "sm:grid-cols-2" : ""}`}>
+                {role === "admin" && (
+                  <label className="block text-xs font-bold text-slate-600">Assign to team member
+                    <select
+                      value={selected.assigned_to ?? ""}
+                      disabled={busyAssignment === selected.id}
+                      onChange={(event) => void changeAssignment(selected, event.target.value || null)}
+                      className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60"
+                    >
+                      <option value="">Unassigned</option>
+                      {teamMembers
+                        .filter((member) => member.is_active || member.id === selected.assigned_to)
+                        .map((member) => (
+                          <option key={member.id} value={member.id}>{member.email}{member.is_active ? "" : " (Inactive)"}</option>
+                        ))}
+                    </select>
+                    {busyAssignment === selected.id && <span className="mt-1 block text-xs font-normal text-slate-500">Updating assignment…</span>}
+                  </label>
+                )}
+                <label className="block text-xs font-bold text-slate-600">Update request status
+                  <select value={selected.status} disabled={busyBooking === selected.id} onChange={(event) => void changeStatus(selected, event.target.value as BookingStatus)} className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60">
+                    <option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+                  </select>
+                </label>
+              </div>
             </div>
-            <div className="mt-6 flex items-center justify-between gap-4 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Service</p><p className="mt-1.5 font-bold text-slate-900">{selected.services?.title ?? "Student service"}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${statusClass[selected.status]}`}>{selected.status.replace("_", " ")}</span></div>
-            <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              <div><p className="text-xs font-bold text-slate-500">Email</p><a className="mt-1 block break-all text-sm font-semibold text-indigo-700 hover:underline" href={`mailto:${selected.student_email}`}>{selected.student_email}</a></div>
-              <div><p className="text-xs font-bold text-slate-500">Phone / WhatsApp</p><a className="mt-1 block text-sm font-semibold text-indigo-700 hover:underline" href={`tel:${selected.student_phone}`}>{selected.student_phone}</a></div>
-              <div><p className="text-xs font-bold text-slate-500">University / department</p><p className="mt-1 text-sm font-semibold text-slate-800">{selected.university_or_department}</p></div>
-              <div><p className="text-xs font-bold text-slate-500">Student budget</p><p className="mt-1 text-sm font-semibold text-slate-800">{selected.services?.currency ?? "PKR"} {Number(selected.student_budget).toLocaleString("en-PK")}</p><p className="mt-1 text-xs text-slate-500">Typical: {selected.services ? formatPriceRange(selected.services) : "Contact student"}</p></div>
-            </div>
-            <div className="mt-6"><p className="text-xs font-bold text-slate-500">Details</p><p className="mt-2 whitespace-pre-wrap rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-6 text-slate-700">{selected.project_details}</p></div>
-            {selected.file_url && <button onClick={() => void openFile(selected)} className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 text-sm font-bold text-indigo-800 hover:bg-indigo-100"><ArrowDownToLine size={17} /> View / download uploaded file</button>}
-            {role === "admin" && (
-              <label className="mt-6 block text-xs font-bold text-slate-600">Assign to team member
-                <select
-                  value={selected.assigned_to ?? ""}
-                  disabled={busyAssignment === selected.id}
-                  onChange={(event) => void changeAssignment(selected, event.target.value || null)}
-                  className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60"
-                >
-                  <option value="">Unassigned</option>
-                  {teamMembers.filter((member) => member.is_active).map((member) => (
-                    <option key={member.id} value={member.id}>{member.email}</option>
-                  ))}
-                </select>
-                {busyAssignment === selected.id && <span className="mt-1 block text-xs font-normal text-slate-500">Updating assignment…</span>}
-              </label>
-            )}
-            <label className="mt-7 block text-xs font-bold text-slate-600">Update request status
-              <select value={selected.status} onChange={(event) => { const status = event.target.value as BookingStatus; setSelected({ ...selected, status }); void changeStatus(selected, status); }} className="mt-2 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-indigo-400">
-                <option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
-              </select>
-            </label>
+          </DialogContent>
+        )}
+      </Dialog>
+      <Dialog open={teamMemberEditor !== undefined} onOpenChange={(open) => { if (!open) setTeamMemberEditor(undefined); }}>
+        {teamMemberEditor !== undefined && (
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-lg sm:p-7" showCloseButton={false}>
+            <TeamMemberForm
+              key={teamMemberEditor?.id ?? "new-team-member"}
+              existing={teamMemberEditor}
+              onCancel={() => setTeamMemberEditor(undefined)}
+              onSaved={() => {
+                setTeamMemberEditor(undefined);
+                router.refresh();
+              }}
+            />
           </DialogContent>
         )}
       </Dialog>

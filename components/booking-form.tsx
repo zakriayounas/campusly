@@ -85,6 +85,7 @@ export function BookingForm({ service }: { service: Service }) {
         student_phone: String(formData.get("student_phone") ?? ""),
         university_or_department: String(formData.get("university_or_department") ?? ""),
         project_details: String(formData.get("project_details") ?? ""),
+        reference_link: String(formData.get("reference_link") ?? ""),
         student_budget: Number(formData.get("student_budget")),
         file_url: filePath,
       });
@@ -155,6 +156,10 @@ export function BookingForm({ service }: { service: Service }) {
         </label>
         <label className="text-sm font-bold text-slate-800 sm:col-span-2">Details
           <textarea className="mt-2 min-h-36 w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-[15px] leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100" name="project_details" placeholder={service.requires_file_upload ? "Number of copies, binding style, paper preferences, deadline…" : "What are you building? Share your requirements, features, preferred timeline…"} required maxLength={5000} />
+        </label>
+        <label className="text-sm font-bold text-slate-800 sm:col-span-2">Reference link (optional)
+          <input className={fieldClass} name="reference_link" type="url" placeholder="https://example.com/your-reference" maxLength={2048} />
+          <span className="mt-2 block text-xs font-medium text-slate-500">Share a project, design, or reference-material link. Include https:// or http://.</span>
         </label>
         {service.requires_file_upload && (
           <div className="sm:col-span-2">

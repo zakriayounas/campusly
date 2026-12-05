@@ -22,10 +22,13 @@ import type {
 
 export type ActionState = { error?: string; success?: string; warning?: string };
 
-function configuredAdminEmail() {
-  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  if (!email) throw new Error("ADMIN_EMAIL is not configured.");
-  return email;
+function configuredAdminEmails() {
+  const emails = process.env.ADMIN_EMAIL
+    ?.split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  if (!emails?.length) throw new Error("ADMIN_EMAIL is not configured.");
+  return [...new Set(emails)];
 }
 
 export async function requireAdmin(): Promise<{ id: string; email: string; role: AdminRole } | null> {
@@ -35,7 +38,24 @@ export async function requireAdmin(): Promise<{ id: string; email: string; role:
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user?.email) return null;
   const email = user.email.toLowerCase();
-  if (email === configuredAdminEmail()) return { id: user.id, email, role: "admin" };
+  if (configuredAdminEmails().includes(email)) {
+    const supabaseAdmin = getSupabaseAdmin();
+    if (!supabaseAdmin) return null;
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from("users")
+      .select("role,is_active")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profileError) throw new Error(`Could not verify administrator access: ${profileError.message}`);
+    if (profile?.role !== "admin" || !profile.is_active) {
+      const { error: saveError } = await supabaseAdmin.from("users").upsert(
+        { id: user.id, email, role: "admin", is_active: true },
+        { onConflict: "id" },
+      );
+      if (saveError) throw new Error(`Could not save administrator profile: ${saveError.message}`);
+    }
+    return { id: user.id, email, role: "admin" };
+  }
 
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) return null;
@@ -56,7 +76,13 @@ export async function signIn(_previous: ActionState, formData: FormData): Promis
   if (!supabase) return { error: "Supabase is not configured yet." };
   if (!email || !password) return { error: "Enter your email and password." };
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return { error: "Sign in failed. Check your credentials and try again." };
+  if (error) {
+    console.error("Supabase sign-in failed:", { code: error.code, status: error.status });
+    if (error.code === "email_not_confirmed") {
+      return { error: "This account needs email confirmation in Supabase Auth. Ask an administrator to confirm it." };
+    }
+    return { error: `Sign in failed (${error.code ?? `HTTP ${error.status}`}). Check the email and password, and confirm the account exists in this Supabase project.` };
+  }
   if (!(await requireAdmin())) {
     await supabase.auth.signOut();
     return { error: "This account is not authorized for the admin dashboard." };
@@ -105,6 +131,22 @@ export async function createBooking(input: Omit<BookingRequest, "service_id"> & 
   if (input.project_details.length > 5000) {
     return { error: "Please keep project details under 5,000 characters." };
   }
+  const rawReferenceLink = input.reference_link;
+  if (rawReferenceLink !== null && typeof rawReferenceLink !== "string") {
+    return { error: "Enter a valid reference link." };
+  }
+  const referenceLink = typeof rawReferenceLink === "string" ? rawReferenceLink.trim() || null : null;
+  if (referenceLink) {
+    if (referenceLink.length > 2048) return { error: "Reference links must be 2,048 characters or fewer." };
+    try {
+      const url = new URL(referenceLink);
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        return { error: "Reference links must start with http:// or https://." };
+      }
+    } catch {
+      return { error: "Enter a valid reference link starting with http:// or https://." };
+    }
+  }
 
   const filePath = input.file_url?.trim() || null;
   if (service.requires_file_upload && !filePath) {
@@ -139,6 +181,7 @@ export async function createBooking(input: Omit<BookingRequest, "service_id"> & 
       student_phone: input.student_phone.trim(),
       university_or_department: input.university_or_department.trim(),
       project_details: input.project_details.trim(),
+      reference_link: referenceLink,
       student_budget: Number(input.student_budget),
       file_url: filePath,
     })
@@ -189,7 +232,7 @@ export async function trackBooking(input: { bookingId: string; email: string }):
 
     const { data, error } = await supabase
       .from("bookings")
-      .select("id,service_id,student_name,student_email,student_phone,university_or_department,project_details,student_budget,file_url,status,created_at,services(title,min_price,max_price,currency)")
+      .select("id,service_id,student_name,student_email,student_phone,university_or_department,project_details,reference_link,student_budget,file_url,status,created_at,services(title,min_price,max_price,currency)")
       .eq("id", bookingId)
       .maybeSingle();
 
@@ -277,15 +320,18 @@ export async function updateBookingStatus(
 export async function createTeamMember(emailInput: string, password: string): Promise<ActionState> {
   const admin = await requireAdministrator();
   if (!admin) return { error: "Only an administrator can add team members." };
+  if (typeof emailInput !== "string" || typeof password !== "string") {
+    return { error: "Enter a valid email address and password." };
+  }
 
   const email = emailInput.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { error: "Enter a valid email address." };
   }
-  if (email === configuredAdminEmail()) {
+  if (configuredAdminEmails().includes(email)) {
     return { error: "The administrator account cannot be added as a team member." };
   }
-  if (password.length < 12) return { error: "Use a password with at least 12 characters." };
+  if (password.length < 8) return { error: "Use a password with at least 8 characters." };
   if (password.length > 128) return { error: "Password must be 128 characters or fewer." };
 
   const supabase = getSupabaseAdmin();
@@ -317,6 +363,87 @@ export async function createTeamMember(emailInput: string, password: string): Pr
   return { success: "Team member added. Share the login credentials securely." };
 }
 
+export async function updateTeamMember(
+  teamMemberId: string,
+  input: { email: string; password: string; is_active: boolean },
+): Promise<ActionState> {
+  const admin = await requireAdministrator();
+  if (!admin) return { error: "Only an administrator can edit team members." };
+  if (!/^[0-9a-f-]{36}$/i.test(teamMemberId)) return { error: "Invalid team member." };
+  if (
+    !input
+    || typeof input.email !== "string"
+    || typeof input.password !== "string"
+    || typeof input.is_active !== "boolean"
+  ) {
+    return { error: "Enter valid team member details." };
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "Enter a valid email address." };
+  if (configuredAdminEmails().includes(email)) {
+    return { error: "An administrator account cannot be changed into a team member." };
+  }
+  if (input.password && input.password.length < 8) {
+    return { error: "Use a password with at least 8 characters." };
+  }
+  if (input.password.length > 128) return { error: "Password must be 128 characters or fewer." };
+
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return { error: "Supabase is not configured." };
+  const { data: member, error: memberError } = await supabase
+    .from("users")
+    .select("email,is_active")
+    .eq("id", teamMemberId)
+    .eq("role", "team_member")
+    .maybeSingle();
+  if (memberError || !member) return { error: "Team member not found." };
+
+  if (email !== member.email) {
+    const { data: emailOwner, error: emailLookupError } = await supabase
+      .from("users")
+      .select("id")
+      .eq("email", email)
+      .neq("id", teamMemberId)
+      .maybeSingle();
+    if (emailLookupError) return { error: `Could not verify email address: ${emailLookupError.message}` };
+    if (emailOwner) return { error: "That email address is already used by another account." };
+  }
+
+  const { error: profileUpdateError } = await supabase
+    .from("users")
+    .update({ email, is_active: input.is_active })
+    .eq("id", teamMemberId)
+    .eq("role", "team_member");
+  if (profileUpdateError) return { error: `Could not update team member: ${profileUpdateError.message}` };
+
+  const authChanges: { email?: string; email_confirm?: boolean; password?: string } = {};
+  if (email !== member.email) {
+    authChanges.email = email;
+    authChanges.email_confirm = true;
+  }
+  if (input.password) {
+    authChanges.password = input.password;
+    authChanges.email_confirm = true;
+  }
+  if (Object.keys(authChanges).length) {
+    const { error: authUpdateError } = await supabase.auth.admin.updateUserById(teamMemberId, authChanges);
+    if (authUpdateError) {
+      const { error: rollbackError } = await supabase
+        .from("users")
+        .update({ email: member.email, is_active: member.is_active })
+        .eq("id", teamMemberId);
+      if (rollbackError) {
+        console.error("Could not roll back team member profile:", rollbackError.message);
+        return { error: `Could not update the Supabase Auth account: ${authUpdateError.message}. The profile rollback also failed.` };
+      }
+      return { error: `Could not update the Supabase Auth account: ${authUpdateError.message}. Profile changes were reverted.` };
+    }
+  }
+
+  revalidatePath("/admin");
+  return { success: "Team member updated." };
+}
+
 export async function assignBooking(
   bookingId: string,
   teamMemberId: string | null,
@@ -333,7 +460,7 @@ export async function assignBooking(
 
   const { data: booking, error: bookingError } = await supabase
     .from("bookings")
-    .select("id,assigned_to,student_name,student_email,student_phone,project_details,services(title)")
+    .select("id,assigned_to,student_name,student_email,student_phone,project_details,reference_link,services(title)")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError || !booking) return { error: "Booking not found." };

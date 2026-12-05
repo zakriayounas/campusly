@@ -27,6 +27,7 @@ export type Booking = {
   student_phone: string;
   university_or_department: string;
   project_details: string;
+  reference_link: string | null;
   student_budget: number;
   file_url: string | null;
   status: BookingStatus;

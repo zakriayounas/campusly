@@ -49,6 +49,9 @@ export async function sendNewBookingEmails(
   const attachment = fileLink
     ? `<p><a href="${escapeHtml(fileLink)}" style="color:#4338ca">Open uploaded document</a></p>`
     : "";
+  const referenceLink = booking.reference_link
+    ? `<p><strong>Reference link:</strong> <a href="${escapeHtml(booking.reference_link)}" style="color:#4338ca">${escapeHtml(booking.reference_link)}</a></p>`
+    : "";
   const rows = [
     detail("Student", name),
     detail("Email", email),
@@ -59,11 +62,11 @@ export async function sendNewBookingEmails(
 
   const adminHtml = emailShell(
     "A new booking just arrived",
-    `<p style="line-height:1.6">A student submitted a request for <strong>${serviceName}</strong>.</p><table style="width:100%;border-collapse:collapse">${rows}</table><h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${details}</p>${attachment}`,
+    `<p style="line-height:1.6">A student submitted a request for <strong>${serviceName}</strong>.</p><table style="width:100%;border-collapse:collapse">${rows}</table>${referenceLink}<h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${details}</p>${attachment}`,
   );
   const studentHtml = emailShell(
     "We have your request",
-    `<p style="line-height:1.7">Hi ${name}, thanks for booking <strong>${serviceName}</strong>. Your request is safely with our team, and we will reach out shortly to confirm the details.</p><table style="width:100%;border-collapse:collapse">${detail("Service", serviceName)}${detail("Your budget", budget)}${detail("University / department", university)}</table><p style="margin-top:24px"><strong>Your request:</strong><br>${details}</p>`,
+    `<p style="line-height:1.7">Hi ${name}, thanks for booking <strong>${serviceName}</strong>. Your request is safely with our team, and we will reach out shortly to confirm the details.</p><table style="width:100%;border-collapse:collapse">${detail("Service", serviceName)}${detail("Your budget", budget)}${detail("University / department", university)}</table>${referenceLink}<p style="margin-top:24px"><strong>Your request:</strong><br>${details}</p>`,
   );
 
   const [adminResult, studentResult] = await Promise.all([
@@ -119,7 +122,7 @@ export async function sendCancelledEmail(booking: Booking, serviceTitle: string)
 }
 
 export async function sendRequestAssignedEmail(
-  booking: Pick<Booking, "id" | "student_name" | "student_email" | "student_phone" | "project_details">,
+  booking: Pick<Booking, "id" | "student_name" | "student_email" | "student_phone" | "project_details" | "reference_link">,
   serviceTitle: string,
   teamMemberEmail: string,
 ) {
@@ -135,7 +138,7 @@ export async function sendRequestAssignedEmail(
     subject: `Request assigned: ${serviceTitle}`,
     html: emailShell(
       "A request was assigned to you",
-      `<p style="line-height:1.7">A student service request has been assigned to you.</p><table style="width:100%;border-collapse:collapse">${detail("Request ID", escapeHtml(booking.id))}${detail("Service", escapeHtml(serviceTitle))}${detail("Student", escapeHtml(booking.student_name))}${detail("Student email", escapeHtml(booking.student_email))}${detail("Phone", escapeHtml(booking.student_phone))}</table><h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${escapeHtml(booking.project_details).replace(/\n/g, "<br>")}</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin`)}" style="color:#4338ca;font-weight:700">Open your assigned requests</a></p>`,
+      `<p style="line-height:1.7">A student service request has been assigned to you.</p><table style="width:100%;border-collapse:collapse">${detail("Request ID", escapeHtml(booking.id))}${detail("Service", escapeHtml(serviceTitle))}${detail("Student", escapeHtml(booking.student_name))}${detail("Student email", escapeHtml(booking.student_email))}${detail("Phone", escapeHtml(booking.student_phone))}</table>${booking.reference_link ? `<p><strong>Reference link:</strong> <a href="${escapeHtml(booking.reference_link)}" style="color:#4338ca">${escapeHtml(booking.reference_link)}</a></p>` : ""}<h2 style="font-size:16px;margin:24px 0 8px">Details</h2><p style="line-height:1.7">${escapeHtml(booking.project_details).replace(/\n/g, "<br>")}</p><p style="margin-top:24px"><a href="${escapeHtml(`${appUrl}/admin`)}" style="color:#4338ca;font-weight:700">Open your assigned requests</a></p>`,
     ),
   });
   if (result.error) throw new Error(result.error.message);

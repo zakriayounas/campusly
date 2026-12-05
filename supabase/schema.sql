@@ -32,6 +32,7 @@ create table if not exists public.bookings (
   student_phone text not null,
   university_or_department text not null,
   project_details text not null,
+  reference_link text,
   student_budget numeric(12, 2) not null check (student_budget >= 0),
   file_url text,
   status text not null default 'pending'
